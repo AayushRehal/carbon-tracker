@@ -286,57 +286,70 @@ div[data-testid="stExpander"] {
 
 # ══════════════════════════════════════════════════════════════
 # DEVICE DETECTION
-# ══════════════════════════════════════════════════════════════
-UA_JS = """
+# ── Device detection via st.components bi-directional value passing ──
+# JS runs inside the iframe but uses Streamlit.setComponentValue to
+# send UA + screen width back to Python. Python then classifies device.
+
+UA_DETECT_HTML = """
 <script>
 (function() {
-    try {
-        // Must use window.parent to escape the iframe Streamlit embeds us in
-        var win    = window.parent || window;
-        var ua     = win.navigator.userAgent;
-        var params = new URLSearchParams(win.location.search);
-        if (!params.has('device')) {
-            var dtype = 'desktop';
-            // Broad mobile check — covers Android phones, iPhones, Windows Phone, etc.
-            if (/Android.*Mobile|iPhone|iPod|Windows Phone|BlackBerry|Opera Mini|IEMobile|Mobile Safari/i.test(ua)) {
-                dtype = 'mobile';
-            } else if (/iPad|Android(?!.*Mobile)|Tablet|PlayBook|Silk|Kindle/i.test(ua)) {
-                dtype = 'tablet';
-            } else if (/Macintosh.*Mobile|Laptop|MacBook/i.test(ua)) {
-                dtype = 'laptop';
-            }
-            // Also check screen width as a fallback signal
-            if (dtype === 'desktop' && win.screen && win.screen.width <= 480) {
-                dtype = 'mobile';
-            } else if (dtype === 'desktop' && win.screen && win.screen.width <= 1024 && win.screen.width > 480) {
-                dtype = 'tablet';
-            }
-            params.set('device', dtype);
-            win.location.search = params.toString();
-        }
-    } catch(e) {
-        // Cross-origin guard: fall back to own window
-        var ua2    = navigator.userAgent;
-        var params2 = new URLSearchParams(window.location.search);
-        if (!params2.has('device')) {
-            var dtype2 = 'desktop';
-            if (/Android.*Mobile|iPhone|iPod|Windows Phone/i.test(ua2)) { dtype2 = 'mobile'; }
-            else if (/iPad|Android(?!.*Mobile)|Tablet/i.test(ua2))       { dtype2 = 'tablet'; }
-            params2.set('device', dtype2);
-            window.location.search = params2.toString();
-        }
+    var ua = navigator.userAgent;
+    var w  = screen.width;
+    var h  = screen.height;
+
+    var dtype = 'desktop';
+    if (/Android.*Mobile|iPhone|iPod|Windows Phone|BlackBerry|Opera Mini|IEMobile/i.test(ua)) {
+        dtype = 'mobile';
+    } else if (/iPad|Android(?!.*Mobile)|Tablet|PlayBook|Silk|Kindle/i.test(ua)) {
+        dtype = 'tablet';
+    } else if (/Laptop|MacBook/i.test(ua)) {
+        dtype = 'laptop';
     }
+    // Screen-size fallback (most reliable on mobile browsers)
+    if (dtype === 'desktop' && w > 0 && w <= 480)              dtype = 'mobile';
+    else if (dtype === 'desktop' && w > 480 && w <= 1024)      dtype = 'tablet';
+
+    // Send value back to Python via Streamlit component protocol
+    window.addEventListener('load', function() {
+        try {
+            Streamlit.setComponentValue(dtype);
+        } catch(e) {
+            // setComponentValue not available — fall back to query param on parent
+            try {
+                var p = new URLSearchParams(window.parent.location.search);
+                if (!p.has('device')) {
+                    p.set('device', dtype);
+                    window.parent.location.search = p.toString();
+                }
+            } catch(e2) {}
+        }
+    });
+    Streamlit.setFrameHeight(0);
 })();
 </script>
 """
-components.html(UA_JS, height=0)
 
+detected_raw = components.html(UA_DETECT_HTML, height=0)
 
-def detect_device(q: str) -> str:
-    return q if q in {"desktop", "laptop", "mobile", "tablet"} else "desktop"
+def classify_device(raw) -> str:
+    """Accept value from JS component or fall back to query param."""
+    if isinstance(raw, str) and raw in {"desktop", "laptop", "mobile", "tablet"}:
+        return raw
+    q = st.query_params.get("device", "")
+    if q in {"desktop", "laptop", "mobile", "tablet"}:
+        return q
+    return "desktop"
 
+device = classify_device(detected_raw)
 
-device = detect_device(st.query_params.get("device", "desktop"))
+# Cache device in session so it survives reruns without re-detecting
+if "device_locked" not in st.session_state:
+    st.session_state.device_locked = device
+elif device != "desktop":
+    # Only update if JS returned a real non-default value
+    st.session_state.device_locked = device
+
+device = st.session_state.device_locked
 
 # ══════════════════════════════════════════════════════════════
 # EMISSION ENGINE
