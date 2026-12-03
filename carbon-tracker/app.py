@@ -290,15 +290,41 @@ div[data-testid="stExpander"] {
 UA_JS = """
 <script>
 (function() {
-    var ua = navigator.userAgent;
-    var params = new URLSearchParams(window.location.search);
-    if (!params.has('device')) {
-        var dtype = 'desktop';
-        if (/Mobi|Android|iPhone|iPod/i.test(ua)) { dtype = 'mobile'; }
-        else if (/iPad|Tablet|PlayBook|Silk/i.test(ua)) { dtype = 'tablet'; }
-        else if (/Laptop|MacBook|notebook/i.test(ua)) { dtype = 'laptop'; }
-        params.set('device', dtype);
-        window.location.search = params.toString();
+    try {
+        // Must use window.parent to escape the iframe Streamlit embeds us in
+        var win    = window.parent || window;
+        var ua     = win.navigator.userAgent;
+        var params = new URLSearchParams(win.location.search);
+        if (!params.has('device')) {
+            var dtype = 'desktop';
+            // Broad mobile check — covers Android phones, iPhones, Windows Phone, etc.
+            if (/Android.*Mobile|iPhone|iPod|Windows Phone|BlackBerry|Opera Mini|IEMobile|Mobile Safari/i.test(ua)) {
+                dtype = 'mobile';
+            } else if (/iPad|Android(?!.*Mobile)|Tablet|PlayBook|Silk|Kindle/i.test(ua)) {
+                dtype = 'tablet';
+            } else if (/Macintosh.*Mobile|Laptop|MacBook/i.test(ua)) {
+                dtype = 'laptop';
+            }
+            // Also check screen width as a fallback signal
+            if (dtype === 'desktop' && win.screen && win.screen.width <= 480) {
+                dtype = 'mobile';
+            } else if (dtype === 'desktop' && win.screen && win.screen.width <= 1024 && win.screen.width > 480) {
+                dtype = 'tablet';
+            }
+            params.set('device', dtype);
+            win.location.search = params.toString();
+        }
+    } catch(e) {
+        // Cross-origin guard: fall back to own window
+        var ua2    = navigator.userAgent;
+        var params2 = new URLSearchParams(window.location.search);
+        if (!params2.has('device')) {
+            var dtype2 = 'desktop';
+            if (/Android.*Mobile|iPhone|iPod|Windows Phone/i.test(ua2)) { dtype2 = 'mobile'; }
+            else if (/iPad|Android(?!.*Mobile)|Tablet/i.test(ua2))       { dtype2 = 'tablet'; }
+            params2.set('device', dtype2);
+            window.location.search = params2.toString();
+        }
     }
 })();
 </script>
